@@ -1,0 +1,437 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>요트 게임</title>
+<style>
+  :root { --bg:#0f172a; --card:#111827; --ink:#e5e7eb; --muted:#94a3b8; --accent:#22c55e; --danger:#ef4444; --line:#1f2937; }
+  * { box-sizing: border-box; }
+  body { margin:0; font-family:system-ui,apple-system,Segoe UI,Roboto; color:var(--ink); background:linear-gradient(180deg,#0b1220,#0f172a 40%); }
+  .wrap { max-width:1060px; margin:36px auto; padding:0 16px; }
+  h1 { margin:0 0 6px; font-size:26px; }
+  .sub { color:var(--muted); margin-bottom:18px; }
+  .grid { display:grid; grid-template-columns: 1fr 380px; gap:16px; }
+  .panel { background:var(--card); border:1px solid var(--line); border-radius:14px; padding:16px; box-shadow:0 10px 24px rgba(0,0,0,.25); }
+
+  /* Dice area */
+  .topbar { display:flex; align-items:center; justify-content:space-between; margin-bottom:8px; }
+  .stats { display:flex; gap:12px; font-size:14px; color:#cbd5e1; }
+  .stats b { color:#e2e8f0; }
+  .dice-row { display:flex; gap:12px; margin:10px 0 12px; }
+  .die { width:72px; height:72px; border-radius:14px; border:1px solid #374151; background:#0b1220; display:flex; align-items:center; justify-content:center; font-weight:800; font-size:26px; cursor:pointer; user-select:none; transition:transform .08s ease, background .2s; box-shadow:0 4px 14px rgba(0,0,0,.25); }
+  .die:hover { transform: translateY(-2px); }
+  .die.held { outline:2px solid var(--accent); background:#0d1b10; }
+  .controls { display:flex; gap:8px; }
+  button { height:42px; padding:0 14px; border-radius:10px; border:1px solid #334155; background:#0b1220; color:var(--ink); cursor:pointer; font-weight:700; }
+  button.primary { background:var(--accent); color:#06290f; border-color:#16a34a; }
+  button[disabled] { opacity:.5; cursor:not-allowed; }
+  .hint { color:var(--muted); font-size:12px; margin-top:8px; }
+
+  /* Score Pad UI */
+  .pad { display:grid; gap:8px; }
+  .pad-section { margin-top:6px; font-weight:900; color:#93c5fd; border-top:1px dashed var(--line); padding-top:8px; }
+  .pad-row { display:grid; grid-template-columns: 1fr 96px; align-items:center; gap:10px; border:1px solid var(--line); border-radius:10px; padding:6px 8px; background:#0b1220; }
+  .pad-row.used { opacity:.6; }
+  .pad-label { display:flex; align-items:center; gap:8px; font-weight:700; }
+  .pad-badges { display:flex; gap:6px; }
+  .pad-badge { font-size:11px; padding:2px 8px; border:1px solid #334155; border-radius:999px; background:#0b1220; color:#a7f3d0; }
+  .pad-badge.warn { color:#fecaca; border-color:#7f1d1d; }
+  .pad-box { height:40px; display:flex; align-items:center; justify-content:center; border:1px dashed #334155; border-radius:8px; font-weight:900; cursor:pointer; user-select:none; }
+  .pad-box.preview { color:#e2e8f0; }
+  .pad-box.locked { cursor:not-allowed; background:#0f172a; }
+
+  /* Message area */
+  .msg { margin-top:10px; padding:10px 12px; border-radius:10px; border:1px dashed #334155; background:#0b1220; color:#e5e7eb; font-size:14px; line-height:1.4; white-space:pre-line; min-height:48px; }
+
+  /* Modal */
+  .modal-backdrop { position:fixed; inset:0; background:rgba(0,0,0,.6); display:none; align-items:center; justify-content:center; }
+  .modal { background:var(--card); border:1px solid var(--line); border-radius:14px; padding:20px; width:min(92vw,420px); box-shadow:0 20px 40px rgba(0,0,0,.45); }
+  .modal h2 { margin:0 0 8px; font-size:22px; }
+  .modal p { margin:8px 0 16px; color:#cbd5e1; }
+
+  /* Small */
+  @media (max-width: 880px){ .grid { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>요트 (Yahtzee) — 풀 게임</h1>
+  <div class="sub">13라운드 / 각 라운드 최대 3회 ROLL · 주사위 클릭 = HOLD · 점수판 박스를 클릭해 확정</div>
+
+  <div class="grid">
+    <!-- Left: Dice & controls -->
+    <div class="panel">
+      <div class="topbar">
+        <div class="stats">
+          <div>라운드: <b id="roundNow">1</b> / <b>13</b></div>
+          <div>남은 ROLL: <b id="rollsLeft">3</b></div>
+          <div>총점: <b id="totalScore">0</b></div>
+        </div>
+        <div class="controls">
+          <button class="primary" id="rollBtn">ROLL</button>
+          <button id="resetHoldBtn">RESET HOLD</button>
+          <button id="newGameBtn">NEW GAME</button>
+        </div>
+      </div>
+      <div class="dice-row" id="diceRow"></div>
+      <div class="hint">주사위를 클릭하면 <b>HOLD</b>가 토글됩니다. 항목을 클릭해 점수를 확정하면 다음 라운드로 넘어갑니다.</div>
+      <div id="messageEl" class="msg" aria-live="polite"></div>
+    </div>
+
+    <!-- Right: Score sheet (Pad) -->
+    <div class="panel">
+      <div id="scorePad" class="pad" aria-label="Scorecard"></div>
+    </div>
+  </div>
+</div>
+
+<!-- Modal -->
+<div class="modal-backdrop" id="modalWrap" role="dialog" aria-modal="true">
+  <div class="modal">
+    <h2>게임 종료!</h2>
+    <p id="finalText">최종 점수: 0점</p>
+    <div style="display:flex; gap:8px; justify-content:flex-end;">
+      <button id="closeModalBtn">닫기</button>
+      <button class="primary" id="newGameFromModalBtn">NEW GAME</button>
+    </div>
+  </div>
+</div>
+
+<script>
+// =========================
+//  규칙 함수 (순수 함수)
+// =========================
+function countsOf(dice) {
+  const cnt = Array(7).fill(0);
+  for (let i = 0; i < dice.length; i++) cnt[dice[i]]++;
+  return cnt;
+}
+function sum(dice) {
+  let s = 0;
+  for (let i = 0; i < dice.length; i++) s += dice[i];
+  return s;
+}
+function uniqSorted(dice) {
+  const seen = {};
+  const out = [];
+  for (let i = 0; i < dice.length; i++) {
+    if (!seen[dice[i]]) { seen[dice[i]] = true; out.push(dice[i]); }
+  }
+  // 삽입정렬
+  for (let i = 1; i < out.length; i++) {
+    let j = i - 1;
+    const key = out[i];
+    while (j >= 0 && out[j] > key) { out[j + 1] = out[j]; j--; }
+    out[j + 1] = key;
+  }
+  return out;
+}
+/**
+ * 배열 내에서 가장 긴 연속 증가(+1) 구간 길이 반환
+ * @param {number[]} arr - 정렬된 유니크 배열
+ * @returns {number}
+ */
+function longestRunLength(arr) {
+  if (!arr.length) return 0;
+  let best = 1;
+  let cur = 1;
+  for (let i = 1; i < arr.length; i++) {
+    const prev = arr[i - 1];
+    const now = arr[i];
+    if (now === prev + 1) {
+      cur++;
+      if (cur > best) best = cur;
+    } else {
+      cur = 1;
+    }
+  }
+  return best;
+}
+/** 상단 점수(해당 눈 합계) */
+function scoreUpper(dice, face) {
+  let s = 0;
+  for (let i = 0; i < dice.length; i++) if (dice[i] === face) s += face;
+  return s;
+}
+/** 3 of a Kind: 같은 눈 3개 이상이면 총합, 아니면 0 */
+function scoreThreeKind(dice) {
+  const c = countsOf(dice);
+  for (let f = 1; f <= 6; f++) if (c[f] >= 3) return sum(dice);
+  return 0;
+}
+/** 4 of a Kind: 같은 눈 4개 이상이면 총합, 아니면 0 */
+function scoreFourKind(dice) {
+  const c = countsOf(dice);
+  for (let f = 1; f <= 6; f++) if (c[f] >= 4) return sum(dice);
+  return 0;
+}
+/** Full House: (3개 + 2개)면 25, 아니면 0 */
+function scoreFullHouse(dice) {
+  const c = countsOf(dice);
+  let has3 = false, has2 = false;
+  for (let f = 1; f <= 6; f++) {
+    if (c[f] === 3) has3 = true;
+    else if (c[f] === 2) has2 = true;
+  }
+  return (has3 && has2) ? 25 : 0;
+}
+/** Small Straight: 4연속이면 30, 아니면 0 */
+function scoreSmallStraight(dice) {
+  const u = uniqSorted(dice);
+  return (longestRunLength(u) >= 4) ? 30 : 0;
+}
+/** Large Straight: 5연속이면 40, 아니면 0 */
+function scoreLargeStraight(dice) {
+  const u = uniqSorted(dice);
+  return (longestRunLength(u) >= 5) ? 40 : 0;
+}
+/** Yahtzee: 같은 눈 5개면 50, 아니면 0 */
+function scoreYahtzee(dice) {
+  const c = countsOf(dice);
+  for (let f = 1; f <= 6; f++) if (c[f] === 5) return 50;
+  return 0;
+}
+/** Chance: 주사위 총합 */
+function scoreChance(dice) { return sum(dice); }
+
+function scoreAll(dice){
+  return {
+    ones:   scoreUpper(dice,1),
+    twos:   scoreUpper(dice,2),
+    threes: scoreUpper(dice,3),
+    fours:  scoreUpper(dice,4),
+    fives:  scoreUpper(dice,5),
+    sixes:  scoreUpper(dice,6),
+    threeKind: scoreThreeKind(dice),
+    fourKind:  scoreFourKind(dice),
+    fullHouse: scoreFullHouse(dice),
+    smallStraight: scoreSmallStraight(dice),
+    largeStraight: scoreLargeStraight(dice),
+    yahtzee: scoreYahtzee(dice),
+    chance: scoreChance(dice),
+  };
+}
+
+// =========================
+//  게임 상태
+// =========================
+const categories = [
+  { key:'ones',   label:'Ones (1)' },
+  { key:'twos',   label:'Twos (2)' },
+  { key:'threes', label:'Threes (3)' },
+  { key:'fours',  label:'Fours (4)' },
+  { key:'fives',  label:'Fives (5)' },
+  { key:'sixes',  label:'Sixes (6)' },
+  { key:'threeKind', label:'3 of a Kind' },
+  { key:'fourKind',  label:'4 of a Kind' },
+  { key:'fullHouse', label:'Full House (25)' },
+  { key:'smallStraight', label:'Small Straight (30)' },
+  { key:'largeStraight', label:'Large Straight (40)' },
+  { key:'yahtzee', label:'Yahtzee (50)' },
+  { key:'chance', label:'Chance' },
+];
+const UPPER_KEYS = ['ones','twos','threes','fours','fives','sixes'];
+
+let dice = [1,1,1,1,1];
+let held = [false,false,false,false,false];
+let round = 1; // 1..13
+let rollsLeft = 3;
+let used = {}; // key -> true/false
+let scored = {}; // key -> number
+let gameOver = false;
+
+// =========================
+//  DOM 참조
+// =========================
+const diceRow = document.getElementById('diceRow');
+const rollBtn = document.getElementById('rollBtn');
+const resetHoldBtn = document.getElementById('resetHoldBtn');
+const newGameBtn = document.getElementById('newGameBtn');
+const scorePad = document.getElementById('scorePad');
+const roundNow = document.getElementById('roundNow');
+const rollsLeftEl = document.getElementById('rollsLeft');
+const totalScoreEl = document.getElementById('totalScore');
+const messageEl = document.getElementById('messageEl');
+
+const modalWrap = document.getElementById('modalWrap');
+const finalText = document.getElementById('finalText');
+const closeModalBtn = document.getElementById('closeModalBtn');
+const newGameFromModalBtn = document.getElementById('newGameFromModalBtn');
+
+// =========================
+/*  유틸  */
+// =========================
+function randDie(){ return Math.floor(Math.random()*6)+1; }
+function totalScore(){ let t=0; for(const k in scored) t+=scored[k]; return t; }
+function upperSubtotal(){ let s=0; for(const k of UPPER_KEYS){ if(scored[k]) s+=scored[k]; } return s; }
+function upperBonus(){ return upperSubtotal() >= 63 ? 35 : 0; }
+function setMessage(msg){
+  const text = Array.isArray(msg) ? msg.join('\n') : String(msg);
+  messageEl.textContent = text;
+}
+
+// =========================
+/*  렌더링  */
+// =========================
+function renderDice(){
+  diceRow.innerHTML = '';
+  for (let i=0;i<5;i++){
+    const d = document.createElement('div');
+    d.className = 'die' + (held[i] ? ' held' : '');
+    d.textContent = dice[i];
+    d.title = held[i] ? 'Held' : 'Click to Hold';
+    d.addEventListener('click', () => { held[i] = !held[i]; renderDice(); });
+    diceRow.appendChild(d);
+  }
+}
+
+function addSection(title){
+  const sec = document.createElement('div');
+  sec.className = 'pad-section';
+  sec.textContent = title;
+  scorePad.appendChild(sec);
+}
+
+function addPadRow({ key, label, value, used=false, preview=false, totals=false }){
+  const row = document.createElement('div');
+  row.className = 'pad-row' + (used ? ' used' : '');
+
+  const left = document.createElement('div');
+  left.className = 'pad-label';
+  left.textContent = label;
+
+  if (!totals) {
+    const badges = document.createElement('div');
+    badges.className = 'pad-badges';
+    if (preview && !used) { const b=document.createElement('span'); b.className='pad-badge'; b.textContent='미리보기'; badges.appendChild(b); }
+    if (used) { const b=document.createElement('span'); b.className='pad-badge warn'; b.textContent='사용됨'; badges.appendChild(b); }
+    left.appendChild(badges);
+  }
+
+  const box = document.createElement('div');
+  box.className = 'pad-box' + (preview && !used ? ' preview' : '') + (used || totals ? ' locked' : '');
+  box.textContent = (value||0);
+
+  if (key && !used) {
+    box.addEventListener('click', () => commitScore(key));
+    box.title = '클릭하여 점수 확정';
+  } else {
+    box.title = totals ? '합계' : '이미 사용됨';
+  }
+
+  row.appendChild(left);
+  row.appendChild(box);
+  scorePad.appendChild(row);
+}
+
+function renderScoreTable(){
+  const s = scoreAll(dice);
+  scorePad.innerHTML = '';
+  addSection('상단 (Upper)');
+  for (let i=0;i<UPPER_KEYS.length;i++){
+    const key = UPPER_KEYS[i];
+    const label = categories.find(c=>c.key===key).label;
+    const isUsed = !!used[key];
+    const value = isUsed ? (scored[key]||0) : s[key];
+    addPadRow({ key, label, value, used:isUsed, preview:!isUsed });
+  }
+  addPadRow({ label:'상단 소계', value: upperSubtotal(), totals:true, used:true });
+  addPadRow({ label:'상단 보너스 (+35 / 63↑)', value: upperBonus(), totals:true, used:true });
+  addSection('하단 (Lower)');
+  const lowerKeys = categories.map(c=>c.key).filter(k=>!UPPER_KEYS.includes(k));
+  for (let i=0;i<lowerKeys.length;i++){
+    const key = lowerKeys[i];
+    const label = categories.find(c=>c.key===key).label;
+    const isUsed = !!used[key];
+    const value = isUsed ? (scored[key]||0) : s[key];
+    addPadRow({ key, label, value, used:isUsed, preview:!isUsed });
+  }
+  addPadRow({ label:'총점', value: totalScore() + upperBonus(), totals:true, used:true });
+}
+
+function renderTop(){
+  roundNow.textContent = String(round);
+  rollsLeftEl.textContent = String(rollsLeft);
+  totalScoreEl.textContent = String(totalScore() + upperBonus());
+  rollBtn.disabled = (rollsLeft <= 0) || gameOver;
+
+  const lines = [];
+  if (gameOver) {
+    lines.push(`라운드: 13/13`);
+    lines.push(`게임 종료`);
+    lines.push(`최종 점수: ${totalScore() + upperBonus()}점`);
+  } else {
+    const holdCount = held.filter(Boolean).length;
+    lines.push(`라운드: ${round}/13`);
+    lines.push(`남은 ROLL: ${rollsLeft}`);
+    lines.push(`HOLD: ${holdCount}개`);
+    if (rollsLeft === 0) lines.push('남은 굴림 없음 → 점수 칸을 클릭해 확정하세요!');
+  }
+  setMessage(lines);
+}
+
+// =========================
+/*  게임 로직  */
+// =========================
+function startGame(){
+  dice = [1,1,1,1,1];
+  held = [false,false,false,false,false];
+  round = 1;
+  used = {};
+  scored = {};
+  gameOver = false;
+  autoRollAtTurnStart();
+}
+function autoRollAtTurnStart(){
+  rollsLeft = 3;
+  for (let i=0;i<5;i++){ held[i]=false; dice[i]=randDie(); }
+  rollsLeft--; // 자동 굴림 1회
+  renderAll();
+}
+function roll(){
+  if (rollsLeft <= 0) return;
+  for (let i=0;i<5;i++) if (!held[i]) dice[i] = randDie();
+  rollsLeft--;
+  renderAll();
+}
+function commitScore(key){
+  if (used[key] || gameOver) return;
+  const s = scoreAll(dice);
+  used[key] = true;
+  scored[key] = s[key] || 0;
+  if (round >= 13) {
+    endGame();
+  } else {
+    round++;
+    autoRollAtTurnStart();
+  }
+}
+function endGame(){
+  gameOver = true;
+  rollsLeft = 0;
+  for (let i=0;i<5;i++) held[i] = false;
+  renderAll();
+  finalText.textContent = `최종 점수: ${totalScore() + upperBonus()}점`;
+  modalWrap.style.display = 'flex';
+}
+function resetHold(){ for (let i=0;i<5;i++) held[i]=false; renderAll(); }
+function newGame(){ modalWrap.style.display='none'; startGame(); }
+function renderAll(){ renderDice(); renderScoreTable(); renderTop(); }
+
+// =========================
+/*  이벤트  */
+// =========================
+rollBtn.addEventListener('click', roll);
+resetHoldBtn.addEventListener('click', resetHold);
+newGameBtn.addEventListener('click', newGame);
+closeModalBtn.addEventListener('click', ()=> modalWrap.style.display='none');
+newGameFromModalBtn.addEventListener('click', newGame);
+
+// =========================
+/*  시작  */
+// =========================
+startGame();
+</script>
+</body>
+</html>
